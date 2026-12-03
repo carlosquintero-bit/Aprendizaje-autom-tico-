@@ -1,0 +1,105 @@
+
+Interfaz sencilla (Tkinter) para detectar si hay personas en una imagen.
+Ejecutar:  python app.py
+"""
+import base64
+import threading
+import tkinter as tk
+from tkinter import filedialog, messagebox
+
+import cv2
+
+from person_detector import DetectorPersonas, cargar_imagen
+
+MAX_LADO = 400
+
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("¿Hay una persona?")
+        self.root.geometry("520x620")
+        self.root.resizable(False, False)
+
+        self.detector = None
+        self.foto = None  # referencia para que Tk no borre la imagen
+
+        tk.Label(root, text="Detector de personas", font=("Segoe UI", 18, "bold")).pack(pady=10)
+
+        self.btn = tk.Button(
+            root, text="Cargar imagen", font=("Segoe UI", 12),
+            command=self.elegir_imagen, state="disabled", padx=12, pady=6,
+        )
+        self.btn.pack(pady=5)
+
+        self.lbl_img = tk.Label(root, text="Aquí aparecerá tu imagen", width=50, height=18,
+                                bg="#eeeeee", fg="#666666")
+        self.lbl_img.pack(pady=10)
+
+        self.lbl_res = tk.Label(root, text="Cargando modelo...", font=("Segoe UI", 16, "bold"))
+        self.lbl_res.pack(pady=5)
+
+        threading.Thread(target=self.cargar_modelo, daemon=True).start()
+
+    def cargar_modelo(self):
+        try:
+            self.detector = DetectorPersonas()
+            self.root.after(0, lambda: (
+                self.btn.config(state="normal"),
+                self.lbl_res.config(text="Listo, carga una imagen"),
+            ))
+        except Exception as e:
+            msg = f"No se pudo cargar el modelo:\n{e}"
+            self.root.after(0, lambda: messagebox.showerror("Error", msg))
+
+    def elegir_imagen(self):
+        ruta = filedialog.askopenfilename(
+            title="Selecciona una imagen",
+            filetypes=[("Imágenes", "*.jpg *.jpeg *.png *.bmp *.webp"), ("Todos", "*.*")],
+        )
+        if not ruta:
+            return
+        try:
+            img = cargar_imagen(ruta)
+        except Exception as e:
+            messagebox.showerror("Error", str(e))
+            return
+
+        self.mostrar_imagen(img)
+        self.lbl_res.config(text="Analizando...", fg="black")
+        self.btn.config(state="disabled")
+        threading.Thread(target=self.analizar, args=(img,), daemon=True).start()
+
+    def mostrar_imagen(self, img):
+        h, w = img.shape[:2]
+        escala = min(MAX_LADO / w, MAX_LADO / h, 1.0)
+        chica = cv2.resize(img, (max(1, int(w * escala)), max(1, int(h * escala))))
+        ok, png = cv2.imencode(".png", chica)
+        datos = base64.b64encode(png.tobytes())
+        self.foto = tk.PhotoImage(data=datos)
+        self.lbl_img.config(image=self.foto, text="", width=chica.shape[1], height=chica.shape[0])
+
+    def analizar(self, img):
+        try:
+            resultado = self.detector.predecir(img)
+            self.root.after(0, lambda: self.mostrar_resultado(*resultado))
+        except Exception as e:
+            msg = str(e)
+            self.root.after(0, lambda: (
+                messagebox.showerror("Error", msg),
+                self.btn.config(state="normal"),
+            ))
+
+    def mostrar_resultado(self, hay_persona, prob, cantidad):
+        if hay_persona:
+            texto = f"¡Sí hay personas! Detectadas: {cantidad} ({prob*100:.1f}%)"
+            self.lbl_res.config(text=texto, fg="#1b8a3a")
+        else:
+            self.lbl_res.config(text=f"No hay personas ({prob*100:.1f}% de persona)", fg="#c0392b")
+        self.btn.config(state="normal")
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    App(root)
+    root.mainloop()
